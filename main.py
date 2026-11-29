@@ -69,8 +69,11 @@ def first_visible(page, selectors, timeout=12000):
         for sel in selectors:
             loc = page.locator(sel)
             try:
-                if loc.count() > 0 and loc.first.is_visible():
-                    return loc.first
+                count = loc.count()
+                for i in range(count):
+                    item = loc.nth(i)
+                    if item.is_visible():
+                        return item
             except Exception:
                 pass
         time.sleep(0.25)
@@ -101,6 +104,8 @@ def login_to_site(page, site, site_user, site_pass):
     print(f"[{name}] Logging in...")
 
     page.goto(f"{base_url}/login", wait_until="domcontentloaded", timeout=35000)
+    page.wait_for_timeout(1000)
+
     title_text = (page.title() or "").strip().lower()
     if "security verification" in title_text:
         raise RuntimeError("Blocked by Security Verification challenge on login page.")
@@ -129,20 +134,26 @@ def login_to_site(page, site, site_user, site_pass):
 
     user_field.fill(site_user)
     pass_field.fill(site_pass)
-
-    submit_btn = first_visible(
-        page,
-        [
-            'form.login-form input[name="submit"][type="submit"]',
-            'form.login-form button[type="submit"]',
-            'button[type="submit"]',
-            'input[type="submit"]',
-        ],
-        timeout=10000,
-    )
-    submit_btn.click()
+    pass_field.press("Enter")
 
     page.wait_for_timeout(3500)
+    if "/login" in page.url.lower():
+        try:
+            submit_btn = first_visible(
+                page,
+                [
+                    'form.login-form input[name="submit"][type="submit"]',
+                    'form.login-form button[type="submit"]',
+                    'button[type="submit"]',
+                    'input[type="submit"]',
+                ],
+                timeout=3000,
+            )
+            submit_btn.click()
+            page.wait_for_timeout(3000)
+        except Exception:
+            pass
+
     print(f"[{name}] After login URL: {page.url}")
 
     if "/login" in page.url.lower():
@@ -251,6 +262,7 @@ def submit_bookmark_on_site(page, site, item):
 def run_all():
     site_user = os.environ["SITE_USER"].strip()
     site_pass = os.environ["SITE_PASS"].strip()
+    proxy_server = os.environ.get("PROXY_SERVER", "").strip()
     bookmarks = extract_bookmarks(payload)
 
     requested_sites = payload.get("sites") if isinstance(payload, dict) else None
@@ -261,9 +273,13 @@ def run_all():
         active_targets = TARGETS
 
     results = []
+    launch_kwargs = {"headless": True}
+    if proxy_server:
+        launch_kwargs["proxy"] = {"server": proxy_server}
+        print(f"Using proxy: {proxy_server}")
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = p.chromium.launch(**launch_kwargs)
         for site in active_targets:
             context = browser.new_context(viewport={"width": 1366, "height": 900})
             page = context.new_page()
