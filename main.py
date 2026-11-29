@@ -30,18 +30,20 @@ def dump_debug(page, prefix="debug"):
 
 
 def post_to_99bookmarking(page):
-    # 1. LOGIN (wait for full load so form-validate.js & custom.js initialize)
+    site_user = os.environ["SITE_USER"].strip()
+    site_pass = os.environ["SITE_PASS"].strip()
+
+    # 1. LOGIN
     print("Logging in...")
     page.goto(f"{BASE_URL}/login", wait_until="load", timeout=45000)
     page.locator("form.login-form #username").wait_for(state="visible", timeout=20000)
 
-    page.fill("form.login-form #username", os.environ["SITE_USER"])
-    page.fill("form.login-form #password", os.environ["SITE_PASS"])
+    page.fill("form.login-form #username", site_user)
+    page.fill("form.login-form #password", site_pass)
 
     submit_btn = page.locator('form.login-form input[name="submit"][type="submit"]')
     submit_btn.click()
 
-    # Wait for either redirect away from /login or a toast message
     page.wait_for_timeout(4000)
     print(f"After login URL: {page.url}")
 
@@ -55,7 +57,7 @@ def post_to_99bookmarking(page):
 
     if "/login" in page.url:
         raise RuntimeError(
-            f"Still redirected to {page.url}. Verify SITE_USER/SITE_PASS secrets in GitHub (note: SITE_USER must be your username, not email, unless your username is an email)."
+            f"Redirected to {page.url} after login. Check SITE_USER/SITE_PASS secrets or inspect debug.png."
         )
 
     # STEP 1: URL
