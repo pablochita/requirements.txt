@@ -18,6 +18,9 @@ def dump_debug(page, prefix="debug"):
     try:
         print(f"Current URL: {page.url}")
         print(f"Page title: {page.title()}")
+        toast = page.locator(".jq-toast-single")
+        if toast.count() > 0:
+            print(f"Toast message: {toast.all_inner_texts()}")
         page.screenshot(path=f"{prefix}.png", full_page=True)
         with open(f"{prefix}.html", "w", encoding="utf-8") as f:
             f.write(page.content())
@@ -27,27 +30,33 @@ def dump_debug(page, prefix="debug"):
 
 
 def post_to_99bookmarking(page):
-    # 1. LOGIN
+    # 1. LOGIN (wait for full load so form-validate.js & custom.js initialize)
     print("Logging in...")
-    page.goto(f"{BASE_URL}/login", wait_until="domcontentloaded", timeout=30000)
-    page.locator("#username").wait_for(state="visible", timeout=20000)
-    page.fill("#username", os.environ["SITE_USER"])
-    page.fill("#password", os.environ["SITE_PASS"])
+    page.goto(f"{BASE_URL}/login", wait_until="load", timeout=45000)
+    page.locator("form.login-form #username").wait_for(state="visible", timeout=20000)
 
-    submit_btn = page.locator('form.login-form input[type="submit"]')
-    submit_btn.wait_for(state="visible", timeout=10000)
+    page.fill("form.login-form #username", os.environ["SITE_USER"])
+    page.fill("form.login-form #password", os.environ["SITE_PASS"])
+
+    submit_btn = page.locator('form.login-form input[name="submit"][type="submit"]')
     submit_btn.click()
 
-    page.wait_for_load_state("networkidle", timeout=20000)
+    # Wait for either redirect away from /login or a toast message
+    page.wait_for_timeout(4000)
     print(f"After login URL: {page.url}")
+
+    toast = page.locator(".jq-toast-single")
+    if toast.count() > 0:
+        print(f"Login toast: {toast.all_inner_texts()}")
 
     # 2. GO TO SUBMIT PAGE
     print("Opening submit page...")
-    page.goto(f"{BASE_URL}/submit", wait_until="domcontentloaded", timeout=30000)
-    page.wait_for_load_state("domcontentloaded", timeout=20000)
+    page.goto(f"{BASE_URL}/submit", wait_until="load", timeout=45000)
 
     if "/login" in page.url:
-        raise RuntimeError(f"Redirected to login page ({page.url}) — check SITE_USER/SITE_PASS or captcha/verification.")
+        raise RuntimeError(
+            f"Still redirected to {page.url}. Verify SITE_USER/SITE_PASS secrets in GitHub (note: SITE_USER must be your username, not email, unless your username is an email)."
+        )
 
     # STEP 1: URL
     print("Step 1: Entering URL...")
