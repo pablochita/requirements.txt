@@ -101,6 +101,9 @@ def login_to_site(page, site, site_user, site_pass):
     print(f"[{name}] Logging in...")
 
     page.goto(f"{base_url}/login", wait_until="domcontentloaded", timeout=35000)
+    title_text = (page.title() or "").strip().lower()
+    if "security verification" in title_text:
+        raise RuntimeError("Blocked by Security Verification challenge on login page.")
 
     user_field = first_visible(
         page,
@@ -143,7 +146,11 @@ def login_to_site(page, site, site_user, site_pass):
     print(f"[{name}] After login URL: {page.url}")
 
     if "/login" in page.url.lower():
-        raise RuntimeError(f"Still on login page ({page.url}) after login attempt.")
+        toast = page.locator(".jq-toast-single, .alert-danger")
+        detail = ""
+        if toast.count() > 0:
+            detail = f" | Notices: {[t.strip() for t in toast.all_inner_texts() if t and t.strip()]}"
+        raise RuntimeError(f"Still on login page ({page.url}) after login attempt{detail}.")
 
 
 def submit_bookmark_on_site(page, site, item):
@@ -231,13 +238,14 @@ def submit_bookmark_on_site(page, site, item):
         if loc.count() > 0:
             notices.extend([t.strip() for t in loc.all_inner_texts() if t and t.strip()])
 
-    body_lower = page.inner_text("body").lower()
-    if any(err_word in " ".join(notices).lower() for err_word in ["already exists", "duplicate", "invalid", "error", "failed"]):
-        raise RuntimeError(f"Site reported an issue: {' | '.join(notices)}")
+    joined_notices = " ".join(notices).lower()
+    real_errors = ["already exists", "duplicate", "invalid login", "invalid url", "failed to submit"]
+    if any(err_word in joined_notices for err_word in real_errors):
+        raise RuntimeError(f"Site reported an error: {' | '.join(notices)}")
 
     if notices:
         print(f"[{name}] Notices: {' | '.join(notices)}")
-    print(f"[{name}] Post-submit URL: {page.url} (step3_visible={'submit3' in body_lower or '#submit' in body_lower})")
+    print(f"[{name}] Post-submit URL: {page.url}")
 
 
 def run_all():
@@ -266,7 +274,7 @@ def run_all():
                     submit_bookmark_on_site(page, site, item)
                     print(f"[{site['name']}] ({b_idx}/{len(bookmarks)}) Done.")
                     if b_idx < len(bookmarks):
-                        time.sleep(2)
+                        time.sleep(3)
                 results.append((site["name"], "OK", f"{len(bookmarks)} item(s)"))
             except Exception as err:
                 print(f"[{site['name']}] ❌ Error: {err}")
