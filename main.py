@@ -9,6 +9,8 @@ title = payload.get("title", "My Test Title")
 desc = payload.get("description", "This is a test description.")
 tag = "bookmark"
 
+BASE_URL = "https://www.99bookmarking.com"
+
 print(f"Posting: {url} | {title}")
 
 
@@ -27,17 +29,25 @@ def dump_debug(page, prefix="debug"):
 def post_to_99bookmarking(page):
     # 1. LOGIN
     print("Logging in...")
-    page.goto("https://99bookmarking.com/login", wait_until="domcontentloaded", timeout=30000)
+    page.goto(f"{BASE_URL}/login", wait_until="domcontentloaded", timeout=30000)
     page.locator("#username").wait_for(state="visible", timeout=20000)
     page.fill("#username", os.environ["SITE_USER"])
     page.fill("#password", os.environ["SITE_PASS"])
-    page.press("#password", "Enter")
-    page.wait_for_timeout(3000)
+
+    submit_btn = page.locator('form.login-form input[type="submit"]')
+    submit_btn.wait_for(state="visible", timeout=10000)
+    submit_btn.click()
+
+    page.wait_for_load_state("networkidle", timeout=20000)
+    print(f"After login URL: {page.url}")
 
     # 2. GO TO SUBMIT PAGE
     print("Opening submit page...")
-    page.goto("https://99bookmarking.com/submit", wait_until="domcontentloaded", timeout=30000)
-    page.wait_for_timeout(2000)
+    page.goto(f"{BASE_URL}/submit", wait_until="domcontentloaded", timeout=30000)
+    page.wait_for_load_state("domcontentloaded", timeout=20000)
+
+    if "/login" in page.url:
+        raise RuntimeError(f"Redirected to login page ({page.url}) — check SITE_USER/SITE_PASS or captcha/verification.")
 
     # STEP 1: URL
     print("Step 1: Entering URL...")
