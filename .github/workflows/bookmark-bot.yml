@@ -2,7 +2,7 @@ name: Bookmark Bot
 
 on:
   repository_dispatch:
-    types: [submit-bookmark] # This is the custom event type you'll trigger
+    types: [submit-bookmark]
 
 jobs:
   run-bot:
@@ -23,12 +23,21 @@ jobs:
           pip install -r requirements.txt
 
       - name: Install Playwright Browsers
-        run: python -m playwright install --with-deps
+        run: python -m playwright install --with-deps chromium
 
       - name: Run the automation script
         run: python main.py
         env:
           PAYLOAD: ${{ toJson(github.event.client_payload) }}
-          # 👇 These are the lines that fix your error 👇
           SITE_USER: ${{ secrets.SITE_USER }}
           SITE_PASS: ${{ secrets.SITE_PASS }}
+
+      - name: Upload debug files on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-debug
+          path: |
+            debug.png
+            debug.html
+          if-no-files-found: ignore
