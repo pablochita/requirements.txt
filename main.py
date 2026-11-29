@@ -2,7 +2,7 @@ import os
 import sys
 import json
 import time
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
 payload = json.loads(os.environ.get("PAYLOAD", "{}"))
 DEFAULT_TAG = "bookmark"
@@ -23,6 +23,7 @@ TARGETS = [
     {"name": "mbookmarking", "base_url": "https://www.mbookmarking.com"},
     {"name": "ubookmarking", "base_url": "https://www.ubookmarking.com"},
     {"name": "ybookmarking", "base_url": "https://www.ybookmarking.com"},
+    {"name": "social-bookmarkingsites", "base_url": "https://www.social-bookmarkingsites.com"},
     {"name": "fastbookmarkings", "base_url": "https://www.fastbookmarkings.com"},
 ]
 
@@ -62,13 +63,30 @@ def extract_bookmarks(raw_payload):
     return normalized
 
 
+def first_visible(page, selectors, timeout=12000):
+    deadline = time.time() + (timeout / 1000.0)
+    while time.time() < deadline:
+        for sel in selectors:
+            loc = page.locator(sel)
+            try:
+                if loc.count() > 0 and loc.first.is_visible():
+                    return loc.first
+            except Exception:
+                pass
+        time.sleep(0.25)
+    raise PlaywrightTimeoutError(f"None of selectors became visible within {timeout}ms: {selectors}")
+
+
 def dump_debug(page, prefix="debug"):
     try:
         safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in prefix)
         print(f"[{safe}] Current URL: {page.url}")
-        toast = page.locator(".jq-toast-single")
+        print(f"[{safe}] Page title: {page.title()}")
+        toast = page.locator(".jq-toast-single, .toast, .alert, .alert-danger, .alert-warning, .alert-success")
         if toast.count() > 0:
-            print(f"[{safe}] Toast message: {toast.all_inner_texts()}")
+            texts = [t.strip() for t in toast.all_inner_texts() if t and t.strip()]
+            if texts:
+                print(f"[{safe}] Notices/Toasts: {texts}")
         page.screenshot(path=f"{safe}.png", full_page=True)
         with open(f"{safe}.html", "w", encoding="utf-8") as f:
             f.write(page.content())
@@ -79,18 +97,52 @@ def dump_debug(page, prefix="debug"):
 
 def login_to_site(page, site, site_user, site_pass):
     base_url = site["base_url"].rstrip("/")
-    print(f"[{site['name']}] Logging in...")
-    page.goto(f"{base_url}/login", wait_until="load", timeout=35000)
-    page.locator("form.login-form #username").wait_for(state="visible", timeout=15000)
+    name = site["name"]
+    print(f"[{name}] Logging in...")
 
-    page.fill("form.login-form #username", site_user)
-    page.fill("form.login-form #password", site_pass)
-    page.locator('form.login-form input[name="submit"][type="submit"]').click()
+    page.goto(f"{base_url}/login", wait_until="domcontentloaded", timeout=35000)
+
+    user_field = first_visible(
+        page,
+        [
+            "form.login-form #username",
+            "#username",
+            'input[name="username"]',
+            'input[name="email"]',
+            'input[type="email"]',
+        ],
+        timeout=15000,
+    )
+    pass_field = first_visible(
+        page,
+        [
+            "form.login-form #password",
+            "#password",
+            'input[name="password"]',
+            'input[type="password"]',
+        ],
+        timeout=15000,
+    )
+
+    user_field.fill(site_user)
+    pass_field.fill(site_pass)
+
+    submit_btn = first_visible(
+        page,
+        [
+            'form.login-form input[name="submit"][type="submit"]',
+            'form.login-form button[type="submit"]',
+            'button[type="submit"]',
+            'input[type="submit"]',
+        ],
+        timeout=10000,
+    )
+    submit_btn.click()
 
     page.wait_for_timeout(3500)
-    print(f"[{site['name']}] After login URL: {page.url}")
+    print(f"[{name}] After login URL: {page.url}")
 
-    if "/login" in page.url:
+    if "/login" in page.url.lower():
         raise RuntimeError(f"Still on login page ({page.url}) after login attempt.")
 
 
@@ -98,30 +150,94 @@ def submit_bookmark_on_site(page, site, item):
     base_url = site["base_url"].rstrip("/")
     name = site["name"]
 
-    page.goto(f"{base_url}/submit", wait_until="load", timeout=35000)
-    if "/login" in page.url:
+    page.goto(f"{base_url}/submit", wait_until="domcontentloaded", timeout=35000)
+    if "/login" in page.url.lower():
         raise RuntimeError(f"Redirected to login ({page.url}) when opening /submit.")
 
     # Step 1: URL
-    url_input = page.locator("#checkUrl")
-    url_input.wait_for(state="visible", timeout=15000)
+    url_input = first_visible(
+        page,
+        ["#checkUrl", 'input[name="url"]', 'input[type="url"]'],
+        timeout=15000,
+    )
     url_input.fill(item["url"])
-    page.click(".checkUrl")
+
+    check_btn = first_visible(
+        page,
+        [".checkUrl", 'button:has-text("Check")', 'button:has-text("Next")', 'button[type="submit"]'],
+        timeout=10000,
+    )
+    check_btn.click()
 
     # Step 2: Details
-    page.wait_for_selector(".submit2", state="visible", timeout=12000)
-    page.fill("#articleTitle", item["title"])
-    if page.locator("#category").count() > 0:
-        page.select_option("#category", index=1)
-    if page.locator("#tag").count() > 0:
-        page.fill("#tag", item["tag"])
-    page.fill("#description", item["description"])
-    page.click(".saveChanges")
+    first_visible(
+        page,
+        [".submit2", "#articleTitle", 'input[name="title"]'],
+        timeout=15000,
+    )
+
+    title_input = first_visible(page, ["#articleTitle", 'input[name="title"]'], timeout=10000)
+    title_input.fill(item["title"])
+
+    cat_loc = page.locator("#category, select[name='category']").first
+    if cat_loc.count() > 0:
+        try:
+            options = cat_loc.locator("option")
+            if options.count() > 1:
+                val = options.nth(1).get_attribute("value")
+                if val is not None:
+                    cat_loc.select_option(value=val)
+                else:
+                    cat_loc.select_option(index=1)
+        except Exception:
+            pass
+
+    tag_loc = page.locator("#tag, input[name='tag'], input[name='tags']").first
+    if tag_loc.count() > 0 and tag_loc.is_visible():
+        tag_loc.fill(item["tag"])
+
+    desc_loc = first_visible(
+        page,
+        ["#description", 'textarea[name="description"]', 'input[name="description"]'],
+        timeout=10000,
+    )
+    desc_loc.fill(item["description"])
+
+    save_btn = first_visible(
+        page,
+        [".saveChanges", 'button:has-text("Save")', 'button:has-text("Next")', 'button[type="submit"]'],
+        timeout=10000,
+    )
+    save_btn.click()
 
     # Step 3: Confirm
-    page.wait_for_selector(".submit3", state="visible", timeout=12000)
-    page.click("#submit")
-    page.wait_for_timeout(2500)
+    first_visible(
+        page,
+        [".submit3", "#submit", 'button:has-text("Submit")', 'button:has-text("Confirm")'],
+        timeout=15000,
+    )
+
+    confirm_btn = first_visible(
+        page,
+        ["#submit", '.submit3 button[type="submit"]', 'button:has-text("Submit")', 'button:has-text("Confirm")'],
+        timeout=10000,
+    )
+    confirm_btn.click()
+    page.wait_for_timeout(3000)
+
+    notices = []
+    for loc_sel in [".jq-toast-single", ".alert-danger", ".alert-warning", ".alert-success", ".toast"]:
+        loc = page.locator(loc_sel)
+        if loc.count() > 0:
+            notices.extend([t.strip() for t in loc.all_inner_texts() if t and t.strip()])
+
+    body_lower = page.inner_text("body").lower()
+    if any(err_word in " ".join(notices).lower() for err_word in ["already exists", "duplicate", "invalid", "error", "failed"]):
+        raise RuntimeError(f"Site reported an issue: {' | '.join(notices)}")
+
+    if notices:
+        print(f"[{name}] Notices: {' | '.join(notices)}")
+    print(f"[{name}] Post-submit URL: {page.url} (step3_visible={'submit3' in body_lower or '#submit' in body_lower})")
 
 
 def run_all():
@@ -129,7 +245,6 @@ def run_all():
     site_pass = os.environ["SITE_PASS"].strip()
     bookmarks = extract_bookmarks(payload)
 
-    # Optional: allow client_payload.sites = ["99bookmarking", "letsdobookmark"]
     requested_sites = payload.get("sites") if isinstance(payload, dict) else None
     if isinstance(requested_sites, list) and requested_sites:
         allowed = {str(s).strip().lower() for s in requested_sites}
@@ -142,11 +257,12 @@ def run_all():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         for site in active_targets:
-            page = browser.new_page(viewport={"width": 1366, "height": 900})
+            context = browser.new_context(viewport={"width": 1366, "height": 900})
+            page = context.new_page()
             try:
                 login_to_site(page, site, site_user, site_pass)
                 for b_idx, item in enumerate(bookmarks, start=1):
-                    print(f"[{site['name']}] ({b_idx}/{len(bookmarks)}) Posting {item['url']} | {item['title']}")
+                    print(f"[{site['name']}] ({b_idx}/{len(bookmarks)}) Posting {item['url']} | {item['title']} | {item['description']}")
                     submit_bookmark_on_site(page, site, item)
                     print(f"[{site['name']}] ({b_idx}/{len(bookmarks)}) Done.")
                     if b_idx < len(bookmarks):
@@ -157,7 +273,7 @@ def run_all():
                 dump_debug(page, prefix=f"debug_{site['name']}")
                 results.append((site["name"], "FAIL", str(err)))
             finally:
-                page.close()
+                context.close()
         browser.close()
 
     print("\n=== SUMMARY ===")
