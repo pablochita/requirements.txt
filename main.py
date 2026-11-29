@@ -1,58 +1,81 @@
 import os
+import sys
 import json
 from playwright.sync_api import sync_playwright
 
-# Read payload sent from GAS
 payload = json.loads(os.environ.get("PAYLOAD", "{}"))
 url = payload.get("url", "https://example.com")
 title = payload.get("title", "My Test Title")
 desc = payload.get("description", "This is a test description.")
-tag = "bookmark" # Required by the site
+tag = "bookmark"
 
 print(f"Posting: {url} | {title}")
 
+
+def dump_debug(page, prefix="debug"):
+    try:
+        print(f"Current URL: {page.url}")
+        print(f"Page title: {page.title()}")
+        page.screenshot(path=f"{prefix}.png", full_page=True)
+        with open(f"{prefix}.html", "w", encoding="utf-8") as f:
+            f.write(page.content())
+        print(f"Saved {prefix}.png and {prefix}.html")
+    except Exception as dbg_err:
+        print(f"Could not save debug files: {dbg_err}")
+
+
 def post_to_99bookmarking(page):
     # 1. LOGIN
-    page.goto("https://99bookmarking.com/login")
+    print("Logging in...")
+    page.goto("https://99bookmarking.com/login", wait_until="domcontentloaded", timeout=30000)
+    page.locator("#username").wait_for(state="visible", timeout=20000)
     page.fill("#username", os.environ["SITE_USER"])
     page.fill("#password", os.environ["SITE_PASS"])
-    page.press("#password", "Enter") # Assuming this is the login button
-    
+    page.press("#password", "Enter")
+    page.wait_for_timeout(3000)
+
     # 2. GO TO SUBMIT PAGE
-    page.goto("https://99bookmarking.com/submit")
-    
+    print("Opening submit page...")
+    page.goto("https://99bookmarking.com/submit", wait_until="domcontentloaded", timeout=30000)
+    page.wait_for_timeout(2000)
+
     # STEP 1: URL
     print("Step 1: Entering URL...")
-    page.fill("#checkUrl", url)
-    page.click(".checkUrl") # Click the Continue button
-    
+    url_input = page.locator("#checkUrl")
+    url_input.wait_for(state="visible", timeout=20000)
+    url_input.fill(url)
+    page.click(".checkUrl")
+
     # Wait for Step 2 to appear
-    page.wait_for_selector(".submit2", state="visible", timeout=10000)
-    
+    page.wait_for_selector(".submit2", state="visible", timeout=15000)
+
     # STEP 2: DETAILS
     print("Step 2: Entering details...")
     page.fill("#articleTitle", title)
-    page.select_option("#category", index=1) # Selects the first category
+    page.select_option("#category", index=1)
     page.fill("#tag", tag)
     page.fill("#description", desc)
-    page.click(".saveChanges") # Click the "Save changes and submit" button
-    
+    page.click(".saveChanges")
+
     # Wait for Step 3 to appear
-    page.wait_for_selector(".submit3", state="visible", timeout=10000)
-    
+    page.wait_for_selector(".submit3", state="visible", timeout=15000)
+
     # STEP 3: CONFIRM
     print("Step 3: Confirming...")
-    page.click("#submit") # Click the final "Submit Story" button
-    
-    # Wait for success (wait for navigation or a success message)
+    page.click("#submit")
+
     page.wait_for_timeout(3000)
     print("✅ 99bookmarking done!")
 
+
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True)
-    page = browser.new_page()
+    page = browser.new_page(viewport={"width": 1366, "height": 900})
     try:
         post_to_99bookmarking(page)
     except Exception as e:
         print(f"❌ Failed: {e}")
+        dump_debug(page)
+        browser.close()
+        sys.exit(1)
     browser.close()
