@@ -16,7 +16,7 @@ def post_to_99bookmarking(page):
     page.goto("https://99bookmarking.com/login")
     page.fill("#username", os.environ["SITE_USER"])
     page.fill("#password", os.environ["SITE_PASS"])
-    page.click("button[type='submit']") # Assuming this is the login button
+    page.press("#password", "Enter") # Assuming this is the login button
     
     # 2. GO TO SUBMIT PAGE
     page.goto("https://99bookmarking.com/submit")
